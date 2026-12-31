@@ -10,7 +10,7 @@ explicit operator questions.
 | NetSage phase | State |
 |---|---|
 | 1. Monitoring foundation | in progress — collector, normalization and storage rebuilt |
-| 2. Detection engine | not started — rules, baselines, correlation, incidents |
+| 2. Detection engine | in progress — rules, baselines, correlation, incidents |
 | 3. Knowledge RAG | not started — pgvector tables reserved in the schema |
 | 4. Agentic workflow | not started — read-only role reserved in the schema |
 | 5. Dashboard and scaling | Grafana only |
@@ -25,7 +25,12 @@ mamscn/
                 store.py               PostgreSQL writer
                 consumer.py            Kafka -> normalize -> store
                 schemas.py             RawPoll / NormalizedMetric / NormalizedEvent
-  detection/ml/ train_*.py             Isolation Forest + classifier training
+  detection/    rules.py               sustained threshold rules
+                baselines.py           rolling median/MAD baselines
+                correlate.py           symptoms -> deduplicated incidents
+                runner.py              the detection pass
+                model.py               Series / Symptom / IncidentDraft
+     ml/        train_*.py             Isolation Forest + classifier training
   db/migrations/001_init.sql           schema, hypertable, read-only role
 tests/          unit tests (no Kafka or database needed)
 eval/           labeled-scenario evaluation (phase 5)
@@ -43,6 +48,7 @@ pip install -r requirements.txt
 
 python -m mamscn.collectors.snmp_poller      # --once for a single round
 python -m mamscn.pipeline.consumer           # separate terminal
+python -m mamscn.detection.runner            # one pass; --interval-seconds 60 to loop
 pytest -q
 ```
 
@@ -67,6 +73,17 @@ depend on them:
   `(device_id, observed_at, metric, interface)`, so a replay is a no-op.
 - **Inference is not on the ingest path.** Detection runs as a separate pass
   over stored data.
+- **A single bad sample is not an incident.** Every rule requires the condition
+  to be sustained over a minimum duration *and* a minimum number of samples,
+  and an unobservable sample ends a run rather than extending it.
+- **Symptoms are correlated before they reach an operator.** One fault produces
+  one incident, with the other symptoms attached as evidence; the incident
+  fingerprint is stable while the fault persists, so re-running detection
+  updates the open incident instead of opening another.
+- **Baselines are median/MAD, not mean/stddev**, and are trained on history
+  from before the window being judged, so an anomaly never becomes its own
+  normal. Isolation Forest has to beat this baseline before it goes back on
+  the path.
 
 ## Credentials
 
