@@ -1,0 +1,19 @@
+# --- collection ---
+pysnmp>=7.1
+kafka-python>=2.0.2
+icmplib>=3.0
+
+# --- storage ---
+psycopg[binary,pool]>=3.2
+
+# --- detection / ml ---
+pandas>=2.2
+numpy>=1.26
+scikit-learn>=1.5
+joblib>=1.4
+
+# --- config ---
+python-dotenv>=1.0
+
+# --- dev ---
+pytest>=8.0

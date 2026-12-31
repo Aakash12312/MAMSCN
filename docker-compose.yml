@@ -1,20 +1,16 @@
-version: '3.8'
-
 services:
   zookeeper:
     image: confluentinc/cp-zookeeper:7.6.0
-    container_name: zookeeper
+    container_name: mamscn-zookeeper
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
     ports:
       - "2181:2181"
-    security_opt:
-      - no-new-privileges
 
   kafka:
     image: confluentinc/cp-kafka:7.6.0
-    container_name: kafka
+    container_name: mamscn-kafka
     depends_on:
       - zookeeper
     ports:
@@ -25,40 +21,55 @@ services:
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
       KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    security_opt:
-      - no-new-privileges
+      # Partitioned by device key; raise once more than one collector runs.
+      KAFKA_NUM_PARTITIONS: 3
 
-  mysql:
-    image: mysql:8.0
-    container_name: mysql
-    restart: always
+  # PostgreSQL with TimescaleDB (metrics) and pgvector (RAG, phase 3).
+  # Replaces the previous MySQL service: pgvector keeps the knowledge base in
+  # the same database as the telemetry, so the agent needs one datastore.
+  postgres:
+    image: timescale/timescaledb-ha:pg16
+    container_name: mamscn-postgres
+    restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: snmp_db
-      MYSQL_USER: snmpuser
-      MYSQL_PASSWORD: snmppass
+      POSTGRES_DB: mamscn
+      POSTGRES_USER: mamscn_app
+      POSTGRES_PASSWORD: ${PGPASSWORD:-change-me}
     ports:
-      - "3307:3306"   # ✅ changed to 3307 so it won't clash with your local MySQL
+      - "5433:5432"
     volumes:
-      - mysql_data:/var/lib/mysql
-    security_opt:
-      - no-new-privileges
+      - pg_data:/var/lib/postgresql/data
+      - ./mamscn/db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mamscn_app -d mamscn"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   grafana:
     image: grafana/grafana:10.0.0
-    container_name: grafana
+    container_name: mamscn-grafana
     depends_on:
-      - mysql
+      - postgres
     ports:
       - "3001:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
     volumes:
       - grafana_data:/var/lib/grafana
-    security_opt:
-      - no-new-privileges
+
+  snmpsim:
+    image: tandrup/snmpsim:latest
+    container_name: mamscn-snmpsim
+    command: >
+      --agent-udpv4-endpoint=0.0.0.0:161
+      --data-dir=/usr/local/snmpsim/data
+    ports:
+      - "11611:161/udp"
+    volumes:
+      - ./snmpsim-data:/usr/local/snmpsim/data:ro
 
 volumes:
-  mysql_data:
+  pg_data:
   grafana_data:
