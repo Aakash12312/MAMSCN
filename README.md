@@ -11,7 +11,7 @@ explicit operator questions.
 |---|---|
 | 1. Monitoring foundation | collector, normalization and storage rebuilt; schema verified against PostgreSQL |
 | 2. Detection engine | rules, baselines, correlation and incidents, verified end to end |
-| 3. Knowledge RAG | not started — pgvector tables reserved in the schema |
+| 3. Knowledge RAG | ingest, chunking, hybrid search and a Recall@K harness; corpus is synthetic |
 | 4. Agentic workflow | not started — read-only role reserved in the schema |
 | 5. Dashboard and scaling | Grafana only |
 
@@ -25,6 +25,12 @@ mamscn/
                 store.py               PostgreSQL writer
                 consumer.py            Kafka -> normalize -> store
                 schemas.py             RawPoll / NormalizedMetric / NormalizedEvent
+  knowledge/    documents.py           frontmatter, redaction, content hash
+                chunk.py               split on headings, not character counts
+                embed.py               pluggable embedder (hashing | MiniLM)
+                index.py               write documents and chunks to pgvector
+                search.py              hybrid lexical + vector, RRF fusion
+                ingest.py              CLI: index a directory
   detection/    rules.py               sustained threshold rules
                 baselines.py           rolling median/MAD baselines
                 correlate.py           symptoms -> deduplicated incidents
@@ -32,8 +38,9 @@ mamscn/
                 model.py               Series / Symptom / IncidentDraft
      ml/        train_*.py             Isolation Forest + classifier training
   db/migrations/001_init.sql           schema, hypertable, read-only role
+knowledge/      the document corpus itself (synthetic; see its README)
 tests/          unit tests (no Kafka or database needed)
-eval/           labeled-scenario evaluation (phase 5)
+eval/           retrieval evaluation now; labeled fault scenarios in phase 5
 ```
 
 `legacy_snmp_producer.py` and `legacy_consumer.py` are the original scripts,
@@ -50,6 +57,8 @@ pip install -r requirements.txt
 python -m mamscn.collectors.snmp_poller      # --once for a single round
 python -m mamscn.pipeline.consumer           # separate terminal
 python -m mamscn.detection.runner            # one pass; --interval-seconds 60 to loop
+python -m mamscn.knowledge.ingest knowledge/ # index the runbooks
+python -m eval.retrieval_eval --k 5          # measure retrieval
 pytest -q
 ```
 
@@ -119,3 +128,29 @@ phase-4 agent tool API; the model never receives database credentials.
 Amwayi Harrison and Abraham Mutua, "A Multi-Agent Monitoring System for
 Computer Networks," *International Journal of Computer and Organization
 Trends* 15, no. 1 (2025): 33–40. DOI: 10.14445/22492593/IJCOT-V15I1P304.
+
+## Retrieval, measured
+
+`python -m eval.retrieval_eval --k 5` over 15 fixed questions, with the
+default hashing embedder:
+
+| mode | Recall@5 | MRR |
+|---|---|---|
+| lexical | 1.000 | 0.850 |
+| vector | 0.933 | 0.451 |
+| hybrid | 1.000 | 0.728 |
+
+**Lexical search alone currently beats the hybrid on MRR.** That is a real
+result and it is worth stating plainly rather than shipping the hybrid because
+hybrids are expected to win. The reason is the default embedder: `HashingEmbedder`
+is a hashed bag of words, so its vectors carry lexical information that
+PostgreSQL full-text already captures more precisely, and fusing the two mostly
+adds noise to the ranking. The vector half should earn its place with a real
+semantic model (`EMBEDDING_BACKEND=sentence-transformers`) and be re-measured;
+until then, lexical-only is the honest baseline to beat.
+
+Two caveats on these numbers. The corpus is synthetic and was written from the
+same detector semantics the questions describe, so this measures that the
+pipeline works, not that retrieval would work on real runbooks. And 15
+questions over 9 documents is a smoke test, not an evaluation --- one question
+changing its mind moves Recall@5 by 0.067.
