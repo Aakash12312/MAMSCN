@@ -74,6 +74,9 @@ class Claim:
     evidence_refs: list[str] = field(default_factory=list)
     verified: bool = False
     unknown_refs: list[str] = field(default_factory=list)
+    # True when every surviving citation is a document rather than an
+    # observation of this network.
+    document_only: bool = False
 
 
 @dataclass
@@ -161,6 +164,12 @@ def verify(report: Report, ledger: EvidenceLedger) -> Report:
 
     * A ref the tools never returned is a hallucinated citation. It is removed
       from the claim and listed separately.
+    * A claim whose only citations are documents is marked document_only. A
+      runbook describes what a symptom usually means and a past incident
+      describes a different outage; neither observes this one. This catches
+      the failure a real run produced: the model explained the incident using
+      details from a similar past incident, with citations that were perfectly
+      valid and evidence that was about another network event entirely.
     * A claim left with no surviving refs is unverified.
     * If no claim survives, the investigation did not establish anything, so
       the outcome becomes inconclusive whatever the model asserted.
@@ -184,8 +193,13 @@ def verify(report: Report, ledger: EvidenceLedger) -> Report:
                     hallucinated.append(ref)
         claim.evidence_refs = kept
         claim.verified = bool(kept)
+        claim.document_only = bool(kept) and all(
+            (ledger.get(ref).kind if ledger.get(ref) else "") == "document"
+            for ref in kept
+        )
 
     verified_claims = [c for c in report.claims if c.verified]
+    observed_claims = [c for c in verified_claims if not c.document_only]
 
     if hallucinated:
         notes.append(
@@ -224,6 +238,24 @@ def verify(report: Report, ledger: EvidenceLedger) -> Report:
             notes.append(
                 "confidence reduced to medium: fewer than two verified claims"
             )
+        if not observed_claims:
+            # Everything rests on documents: this is a hypothesis drawn from
+            # what usually happens, not a finding about this incident.
+            report.outcome = "inconclusive"
+            report.confidence = "low"
+            notes.append(
+                "every claim rests only on runbook or past-incident text; "
+                "no measurement or event from this incident supports the "
+                "stated cause, so it is a hypothesis rather than a finding"
+            )
+        else:
+            document_only = [c for c in verified_claims if c.document_only]
+            if document_only:
+                notes.append(
+                    f"{len(document_only)} claim(s) rest only on document text; "
+                    "a similar past incident suggests a cause, it does not "
+                    "establish this one"
+                )
 
     if len(ledger) == 0:
         notes.append("no evidence was gathered at all")

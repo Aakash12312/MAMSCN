@@ -243,3 +243,65 @@ def test_scripted_client_records_what_it_was_asked():
 def test_reply_knows_whether_it_wants_tools():
     assert LLMReply(tool_calls=[ToolCall("get_metrics", {})]).wants_tools
     assert not LLMReply(text="done").wants_tools
+
+
+# ------------------------------------- documents are not observations
+def _mixed_ledger():
+    ledger = EvidenceLedger()
+    ledger.add(EvidenceItem(ref="metric:sw:errors:11", kind="metric",
+                            tool="get_metrics", description="errors on sw"))
+    ledger.add(EvidenceItem(ref="rb-interface-errors", kind="document",
+                            tool="search_runbooks", description="runbook"))
+    ledger.add(EvidenceItem(ref="inc-2026-014", kind="document",
+                            tool="search_runbooks", description="past incident"))
+    return ledger
+
+
+def test_a_cause_resting_only_on_documents_is_not_a_finding():
+    """The failure a real llama3.2 run produced: a valid-looking conclusion
+    built entirely from a similar past incident."""
+    report = parse_report({
+        "likely_cause": "uplink transceiver",
+        "confidence": "medium",
+        "reasoning": "a past incident looked like this",
+        "claims": [{
+            "statement": "the transceiver is failing",
+            "evidence_refs": ["rb-interface-errors", "inc-2026-014"],
+        }],
+        "recommended_checks": ["check the transceiver"],
+    })
+    verified = verify(report, _mixed_ledger())
+    assert verified.outcome == "inconclusive"
+    assert verified.confidence == "low"
+    assert verified.claims[0].document_only is True
+    assert any("hypothesis rather than a finding" in n
+               for n in verified.verification_notes)
+
+
+def test_a_claim_citing_a_measurement_counts_as_observed():
+    report = parse_report({
+        "likely_cause": "rising errors on the uplink",
+        "confidence": "medium", "reasoning": "",
+        "claims": [{"statement": "errors rose",
+                    "evidence_refs": ["metric:sw:errors:11"]}],
+        "recommended_checks": [],
+    })
+    verified = verify(report, _mixed_ledger())
+    assert verified.outcome == "concluded"
+    assert verified.claims[0].document_only is False
+
+
+def test_mixed_claims_keep_the_finding_but_flag_the_document_only_ones():
+    report = parse_report({
+        "likely_cause": "uplink fault", "confidence": "medium", "reasoning": "",
+        "claims": [
+            {"statement": "errors rose", "evidence_refs": ["metric:sw:errors:11"]},
+            {"statement": "this resembles a past outage",
+             "evidence_refs": ["inc-2026-014"]},
+        ],
+        "recommended_checks": [],
+    })
+    verified = verify(report, _mixed_ledger())
+    assert verified.outcome == "concluded"
+    assert any("rest only on document text" in n
+               for n in verified.verification_notes)

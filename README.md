@@ -182,6 +182,13 @@ What keeps it honest:
   it.
 - **Confidence must be earned.** `high` with fewer than two verified claims is
   reduced to `medium`.
+- **Documents are not observations.** A claim whose only citations are
+  runbooks or past incidents is marked `document_only`; if every claim is,
+  the outcome drops to `inconclusive`. This came from a real run: the model
+  explained the incident using details from a *similar past outage*
+  ("two other hosts behind the same uplink showed the same latency pattern"),
+  with citations that were perfectly valid and evidence that was about a
+  different event. Citation checking alone does not catch that.
 - **The agent cannot act.** There is no write tool and no remediation tool, so
   the proposal's "human approval before remediation" rule holds by
   construction. Reports recommend checks; they never claim an action was taken.
@@ -193,6 +200,24 @@ What keeps it honest:
 
 Time is passed to tools as `minutes_back` rather than ISO timestamps: small
 models get timestamps wrong constantly, and every wrong one is a wasted turn.
+
+### A real run
+
+Against `llama3.2:3b`, on a seeded incident (errors climbing on a switch
+uplink, a clean neighbour, one failed poll):
+
+```
+Outcome: concluded          4 tool calls, 2 turns
+Confidence: medium          7,289 tokens, 194s
+```
+
+It called `get_metrics`, `get_neighbors` and `search_runbooks` in one turn,
+found the matching runbook and past incident, and recommended checking the
+transceiver — a reasonable answer. It also wrote a document id into
+`likely_cause` instead of prose, and imported a fact from the past incident
+as though it had observed it here. A 3B model is the floor, not the target:
+treat these numbers as proof the loop works end to end, not as a measure of
+investigation quality. Phase 5's evaluation is what measures that.
 
 ## Credentials
 
