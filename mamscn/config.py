@@ -36,8 +36,13 @@ class CollectorConfig:
     name: str = os.getenv("COLLECTOR_NAME", "collector-01")
 
 
-def pg_dsn(readonly: bool = False) -> str:
-    """Connection string for the writer role, or the read-only agent role."""
+def pg_dsn(readonly: bool = False, connect_timeout: int | None = None) -> str:
+    """Connection string for the writer role, or the read-only agent role.
+
+    `connect_timeout` bounds a single connection attempt. Without it a server
+    that has gone away leaves the caller waiting on the OS TCP timeout, which
+    turns a dead database into a hang rather than an error.
+    """
     host = os.getenv("PGHOST", "localhost")
     port = os.getenv("PGPORT", "5544")
     db = os.getenv("PGDATABASE", "mamscn")
@@ -45,7 +50,10 @@ def pg_dsn(readonly: bool = False) -> str:
         user, password = _req("PG_READONLY_USER"), _req("PG_READONLY_PASSWORD")
     else:
         user, password = _req("PGUSER"), _req("PGPASSWORD")
-    return f"postgresql://{user}:{password}@{host}:{port}/{db}"
+    dsn = f"postgresql://{user}:{password}@{host}:{port}/{db}"
+    if connect_timeout:
+        dsn += f"?connect_timeout={connect_timeout}"
+    return dsn
 
 
 KAFKA = KafkaConfig()

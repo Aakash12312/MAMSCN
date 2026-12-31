@@ -162,6 +162,9 @@ BEGIN
     END IF;
 END
 $$;
+-- Enforced on the role, so every session it opens is read-only regardless
+-- of what the client remembers to set.
+ALTER ROLE mamscn_ro SET default_transaction_read_only = on;
 GRANT CONNECT ON DATABASE mamscn TO mamscn_ro;
 GRANT USAGE ON SCHEMA public TO mamscn_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO mamscn_ro;

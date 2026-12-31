@@ -12,8 +12,14 @@ numpy>=1.26
 scikit-learn>=1.5
 joblib>=1.4
 
+# --- agent tool api (phase 4) ---
+fastapi>=0.115
+uvicorn[standard]>=0.32
+pydantic>=2.9
+
 # --- config ---
 python-dotenv>=1.0
 
 # --- dev ---
 pytest>=8.0
+httpx>=0.27

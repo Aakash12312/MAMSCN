@@ -12,7 +12,7 @@ explicit operator questions.
 | 1. Monitoring foundation | collector, normalization and storage rebuilt; schema verified against PostgreSQL |
 | 2. Detection engine | rules, baselines, correlation and incidents, verified end to end |
 | 3. Knowledge RAG | ingest, chunking, hybrid search and a Recall@K harness; corpus is synthetic |
-| 4. Agentic workflow | not started — read-only role reserved in the schema |
+| 4. Agentic workflow | read-only tool API done; the agent itself is next |
 | 5. Dashboard and scaling | Grafana only |
 
 ## Layout
@@ -31,6 +31,10 @@ mamscn/
                 index.py               write documents and chunks to pgvector
                 search.py              hybrid lexical + vector, RRF fusion
                 ingest.py              CLI: index a directory
+  api/          limits.py              server-side bounds on every argument
+                tools.py               get_metrics, search_events, get_neighbors,
+                                       search_runbooks, incident lookups
+                main.py                FastAPI app, read-only pool, audit log
   detection/    rules.py               sustained threshold rules
                 baselines.py           rolling median/MAD baselines
                 correlate.py           symptoms -> deduplicated incidents
@@ -59,6 +63,7 @@ python -m mamscn.pipeline.consumer           # separate terminal
 python -m mamscn.detection.runner            # one pass; --interval-seconds 60 to loop
 python -m mamscn.knowledge.ingest knowledge/ # index the runbooks
 python -m eval.retrieval_eval --k 5          # measure retrieval
+uvicorn mamscn.api.main:app --port 8077      # the agent's tool API
 pytest -q
 ```
 
@@ -116,6 +121,28 @@ depend on them:
   from before the window being judged, so an anomaly never becomes its own
   normal. Isolation Forest has to beat this baseline before it goes back on
   the path.
+
+## The tool API
+
+`uvicorn mamscn.api.main:app --port 8077`. `GET /tools` returns the contract,
+limits included. Three properties it is responsible for, none of which can be
+left to a model:
+
+- **It cannot write.** The pool connects as `mamscn_ro`, which holds SELECT
+  and nothing else, and the role itself carries
+  `default_transaction_read_only = on`. Either layer alone refuses a write;
+  a test asserts both.
+- **It bounds every query** before any SQL runs: identifier patterns, a 24h
+  maximum window, a 30-day maximum lookback, row caps. A refusal says what is
+  allowed so the agent can retry instead of looping.
+- **It records what was asked** — tool, status, duration — which is the audit
+  trail and the raw material for phase 5's cost-per-investigation numbers.
+
+Results carry their own provenance, and the notes are part of the contract:
+a sample whose quality is not `valid` is reported as missing rather than
+zero, an empty result says absence of data is not evidence, and knowledge
+results state that document text is reference material and untrusted input,
+never instructions.
 
 ## Credentials
 
