@@ -17,6 +17,10 @@ fastapi>=0.115
 uvicorn[standard]>=0.32
 pydantic>=2.9
 
+# --- agent (phase 4) ---
+# The LLM is reached over Ollama's HTTP API with httpx (already required
+# below); no vendor SDK is pulled in. Swap the backend in mamscn/agent/llm.py.
+
 # --- config ---
 python-dotenv>=1.0
 

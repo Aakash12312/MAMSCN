@@ -12,7 +12,7 @@ explicit operator questions.
 | 1. Monitoring foundation | collector, normalization and storage rebuilt; schema verified against PostgreSQL |
 | 2. Detection engine | rules, baselines, correlation and incidents, verified end to end |
 | 3. Knowledge RAG | ingest, chunking, hybrid search and a Recall@K harness; corpus is synthetic |
-| 4. Agentic workflow | read-only tool API done; the agent itself is next |
+| 4. Agentic workflow | tool API and the investigation loop, running on a local model |
 | 5. Dashboard and scaling | Grafana only |
 
 ## Layout
@@ -31,6 +31,12 @@ mamscn/
                 index.py               write documents and chunks to pgvector
                 search.py              hybrid lexical + vector, RRF fusion
                 ingest.py              CLI: index a directory
+  agent/        llm.py                 Ollama client; scripted client for tests
+                budget.py              budgets and the evidence ledger
+                toolbelt.py            the four tools the model may call
+                investigator.py        the seven-phase investigation loop
+                report.py              report schema and citation verification
+                runner.py              CLI: investigate an incident
   api/          limits.py              server-side bounds on every argument
                 tools.py               get_metrics, search_events, get_neighbors,
                                        search_runbooks, incident lookups
@@ -64,6 +70,8 @@ python -m mamscn.detection.runner            # one pass; --interval-seconds 60 t
 python -m mamscn.knowledge.ingest knowledge/ # index the runbooks
 python -m eval.retrieval_eval --k 5          # measure retrieval
 uvicorn mamscn.api.main:app --port 8077      # the agent's tool API
+ollama pull llama3.2:3b                      # or any model with tool support
+python -m mamscn.agent.runner --latest       # investigate; --dry-run to not persist
 pytest -q
 ```
 
@@ -143,6 +151,48 @@ a sample whose quality is not `valid` is reported as missing rather than
 zero, an empty result says absence of data is not evidence, and knowledge
 results state that document text is reference material and untrusted input,
 never instructions.
+
+## The investigation agent
+
+Runs on a **local model through Ollama** (`OLLAMA_MODEL`, default
+`llama3.2:3b`). No vendor SDK and no API key: telemetry and runbook text stay
+on the machine, and an investigation costs compute rather than money, which
+makes the token count an honest unit for the cost-per-investigation measure.
+`mamscn/agent/llm.py` is one small class per backend if you want another.
+
+Seven phases, an explicit state machine rather than a framework:
+
+1. **trigger** — eligibility is decided in code, not by the model. Asking a
+   model whether to spend tokens costs tokens.
+2. **scope** — devices, window and symptoms, from the incident record.
+3–5. **gather / hypothesize / retrieve** — the model calls read-only tools.
+6. **verify** — citations are checked against what the tools actually
+   returned.
+7. **report** — schema-constrained output with an explicit inconclusive
+   outcome.
+
+What keeps it honest:
+
+- **Citations are verified mechanically.** Every claim names evidence refs;
+  any ref the tools never returned is stripped and recorded in
+  `hallucinated_refs`. If no claim survives, the outcome is `inconclusive`
+  whatever the model asserted, and its proposed cause is kept as an
+  unsupported hypothesis rather than a finding. Asking the model to check its
+  own citations would be asking the thing that invented a reference to notice
+  it.
+- **Confidence must be earned.** `high` with fewer than two verified claims is
+  reduced to `medium`.
+- **The agent cannot act.** There is no write tool and no remediation tool, so
+  the proposal's "human approval before remediation" rule holds by
+  construction. Reports recommend checks; they never claim an action was taken.
+- **Bounded.** Tool calls, turns, tokens, wall clock and consecutive tool
+  errors all have ceilings, and `budget_exhausted` is a recorded outcome
+  rather than a silent truncation.
+- **Every step is persisted as it happens**, so a crashed or cancelled run
+  leaves a trail instead of nothing.
+
+Time is passed to tools as `minutes_back` rather than ISO timestamps: small
+models get timestamps wrong constantly, and every wrong one is a wasted turn.
 
 ## Credentials
 
