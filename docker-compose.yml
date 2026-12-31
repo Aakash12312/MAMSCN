@@ -28,7 +28,11 @@ services:
   # Replaces the previous MySQL service: pgvector keeps the knowledge base in
   # the same database as the telemetry, so the agent needs one datastore.
   postgres:
-    image: timescale/timescaledb-ha:pg16
+    # timescaledb-ha carries both TimescaleDB and pgvector but is a ~1.5 GB
+    # pull. Override PG_IMAGE with a smaller one (e.g.
+    # timescale/timescaledb:2.17.2-pg16, or pgvector/pgvector:pg16) when that
+    # is impractical: the schema applies either way, see 001_init.sql.
+    image: ${PG_IMAGE:-timescale/timescaledb-ha:pg16}
     container_name: mamscn-postgres
     restart: unless-stopped
     environment:
@@ -36,7 +40,8 @@ services:
       POSTGRES_USER: mamscn_app
       POSTGRES_PASSWORD: ${PGPASSWORD:-change-me}
     ports:
-      - "5433:5432"
+      # Host port is configurable: 5433 is a common default and often taken.
+      - "${PG_HOST_PORT:-5544}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./mamscn/db/migrations:/docker-entrypoint-initdb.d:ro

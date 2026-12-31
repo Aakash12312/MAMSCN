@@ -9,8 +9,8 @@ explicit operator questions.
 
 | NetSage phase | State |
 |---|---|
-| 1. Monitoring foundation | in progress — collector, normalization and storage rebuilt |
-| 2. Detection engine | in progress — rules, baselines, correlation, incidents |
+| 1. Monitoring foundation | collector, normalization and storage rebuilt; schema verified against PostgreSQL |
+| 2. Detection engine | rules, baselines, correlation and incidents, verified end to end |
 | 3. Knowledge RAG | not started — pgvector tables reserved in the schema |
 | 4. Agentic workflow | not started — read-only role reserved in the schema |
 | 5. Dashboard and scaling | Grafana only |
@@ -44,6 +44,7 @@ kept for reference until the new path is validated against them.
 ```bash
 cp .env.example .env            # then edit; .env is gitignored
 docker compose up -d            # kafka, postgres (timescale+pgvector), grafana, snmpsim
+                                # postgres publishes on PG_HOST_PORT (default 5544)
 pip install -r requirements.txt
 
 python -m mamscn.collectors.snmp_poller      # --once for a single round
@@ -53,7 +54,29 @@ pytest -q
 ```
 
 The schema in `mamscn/db/migrations/` is applied on the Postgres container's
-first start. To reapply it, remove the `pg_data` volume.
+first start. To reapply it: `docker compose down -v && docker compose up -d postgres`.
+
+### Integration tests
+
+The unit suite runs offline. The tests that exercise the real SQL are skipped
+unless a database is reachable:
+
+```bash
+docker compose up -d postgres
+MAMSCN_TEST_DSN=postgresql://mamscn_app:change-me@localhost:5544/mamscn pytest -q
+```
+
+Notes for a Docker-in-WSL setup:
+
+- `timescale/timescaledb-ha:pg16` is a ~1.5 GB pull and may not complete on a
+  slow link. `PG_IMAGE=timescale/timescaledb:2.17.2-pg16` is much smaller and
+  carries both TimescaleDB and pgvector; the schema applies to a stock
+  PostgreSQL too, just without the hypertable.
+- `PG_HOST_PORT` defaults to 5544 rather than the conventional 5433, which is
+  often already taken.
+- WSL stops the distro when idle, which takes the container and its port
+  forward with it. Keep a WSL process alive for the length of a test run, or
+  run the tests inside WSL.
 
 ## Data handling rules
 

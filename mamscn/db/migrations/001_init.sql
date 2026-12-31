@@ -1,9 +1,27 @@
 -- MAMSCN / NetSage phase 1-2 schema.
 -- Loaded automatically by the postgres container on first start.
 
-CREATE EXTENSION IF NOT EXISTS timescaledb;
-CREATE EXTENSION IF NOT EXISTS vector;      -- reserved for phase 3 (RAG)
+-- Extensions are optional so the schema also applies to a plain PostgreSQL:
+-- TimescaleDB only makes `metrics` a hypertable (a storage optimization), and
+-- pgvector is not used until phase 3. Missing either is a warning, not a
+-- failed migration, which keeps a developer unblocked on a stock image.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS timescaledb;
+EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'timescaledb unavailable (%); metrics stays a plain table', SQLERRM;
+END
+$$;
+
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS vector;
+EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'pgvector unavailable (%); phase-3 RAG will need it', SQLERRM;
+END
+$$;
 
 -- ---------------------------------------------------------------- inventory
 CREATE TABLE IF NOT EXISTS devices (
@@ -49,7 +67,13 @@ CREATE TABLE IF NOT EXISTS metrics (
     PRIMARY KEY (device_id, observed_at, metric, interface)
 );
 
-SELECT create_hypertable('metrics', 'observed_at', if_not_exists => TRUE);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+        PERFORM create_hypertable('metrics', 'observed_at', if_not_exists => TRUE);
+    END IF;
+END
+$$;
 CREATE INDEX IF NOT EXISTS metrics_lookup_idx
     ON metrics (device_id, metric, observed_at DESC);
 CREATE INDEX IF NOT EXISTS metrics_quality_idx
@@ -76,12 +100,14 @@ CREATE TABLE IF NOT EXISTS baselines (
     device_id   TEXT NOT NULL,
     metric      TEXT NOT NULL,
     interface   TEXT NOT NULL DEFAULT '-',
-    window      TEXT NOT NULL,                   -- e.g. '1h', '24h'
+    -- 'window' alone is a reserved word in PostgreSQL (the window-function
+    -- clause), so the column carries the suffix.
+    window_span TEXT NOT NULL,                   -- e.g. '1h', '24h'
     median      DOUBLE PRECISION,
     mad         DOUBLE PRECISION,                -- median absolute deviation
     sample_count INTEGER NOT NULL DEFAULT 0,
     computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (device_id, metric, interface, window)
+    PRIMARY KEY (device_id, metric, interface, window_span)
 );
 
 -- ----------------------------------------------------------------- incidents

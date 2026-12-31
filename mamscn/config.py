@@ -39,7 +39,7 @@ class CollectorConfig:
 def pg_dsn(readonly: bool = False) -> str:
     """Connection string for the writer role, or the read-only agent role."""
     host = os.getenv("PGHOST", "localhost")
-    port = os.getenv("PGPORT", "5433")
+    port = os.getenv("PGPORT", "5544")
     db = os.getenv("PGDATABASE", "mamscn")
     if readonly:
         user, password = _req("PG_READONLY_USER"), _req("PG_READONLY_PASSWORD")
