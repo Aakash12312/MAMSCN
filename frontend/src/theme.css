@@ -1,0 +1,122 @@
+:root {
+  color-scheme: dark;
+  --surface-0: #111111;
+  --surface-1: #191919;
+  --surface-2: #222222;
+  --border:    #303030;
+  --text-primary:   #efefef;
+  --text-secondary: #9c9c9c;
+  --series-1: #338ced;   /* samples  */
+  --series-2: #e76624;   /* anomalies */
+  --good:     #0aac23;
+  --warn:     #d28e05;
+  --bad:      #eb6263;
+  --radius: 10px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--surface-0);
+  color: var(--text-primary);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell { max-width: 1180px; margin: 0 auto; padding: 24px 20px 56px; }
+
+header.top {
+  display: flex; align-items: baseline; gap: 14px;
+  flex-wrap: wrap; margin-bottom: 4px;
+}
+header.top h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+header.top .sub { color: var(--text-secondary); font-size: 13px; }
+
+.badge {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.badge.live { color: var(--good); border-color: #1c4423; }
+.badge.sample { color: var(--warn); border-color: #4a3708; }
+
+.controls { display: flex; gap: 8px; align-items: center; margin: 18px 0 20px; }
+.controls label { color: var(--text-secondary); font-size: 13px; }
+select, button {
+  background: var(--surface-2); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 10px; font: inherit; font-size: 13px;
+}
+button { cursor: pointer; }
+button:hover { border-color: #454545; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.tile {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px 16px;
+}
+.tile .label { color: var(--text-secondary); font-size: 12px; }
+.tile .value { font-size: 26px; font-weight: 600; margin-top: 4px; letter-spacing: -0.02em; }
+.tile .value.good { color: var(--good); }
+.tile .value.warn { color: var(--warn); }
+.tile .value.bad  { color: var(--bad); }
+.tile .note { color: var(--text-secondary); font-size: 11px; margin-top: 2px; }
+
+.panel {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 16px; margin-top: 16px;
+}
+.panel h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+.panel .hint { color: var(--text-secondary); font-size: 12px; margin: 0 0 14px; }
+
+/* Two panels side by side on a wide screen, stacked below ~960px.
+   auto-fit does the breakpoint, so there is no media query to keep in sync
+   with the panel widths. */
+.row-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+  /* Let each panel be its own height. Stretching makes an empty panel as
+     tall as the chart beside it, which is a lot of space to say "nothing
+     here". */
+  align-items: start;
+}
+.row-2 > .panel { margin-top: 0; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th {
+  text-align: left; color: var(--text-secondary); font-weight: 500;
+  font-size: 12px; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border);
+}
+td { padding: 7px 10px 7px 0; border-bottom: 1px solid #242424; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }
+tr:last-child td { border-bottom: none; }
+
+.empty { color: var(--text-secondary); padding: 16px 0; text-align: center; }
+.error {
+  border: 1px solid #5a2a2a; background: #241616; color: #f0b3b3;
+  border-radius: var(--radius); padding: 12px 14px; margin-top: 16px; font-size: 13px;
+}
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 20px; font-size: 13px; }
+.kv dt { color: var(--text-secondary); }
+.kv dd { margin: 0; font-family: var(--mono); }
+
+.tooltip {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px;
+}
+.tooltip .t-label { color: var(--text-secondary); margin-bottom: 4px; }
+.tooltip .t-row { display: flex; gap: 8px; align-items: center; }
+.tooltip .swatch { width: 9px; height: 9px; border-radius: 2px; }
+
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 2px; border-radius: 1px; display: inline-block; }
+
+.toggle-table {
+  background: none; border: none; color: var(--text-secondary);
+  font-size: 12px; padding: 0; margin-top: 10px; text-decoration: underline;
+}

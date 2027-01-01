@@ -1,28 +1,39 @@
-import os
-import json
-import csv
-from datetime import datetime
-from kafka import KafkaConsumer
-from dotenv import load_dotenv
-import mysql.connector
-import joblib
-import pandas as pd
+"""Kafka -> score -> MySQL.
 
-# --- Load environment variables ---
+Ported to the trained artifact. What changed and why:
+
+* The threshold is no longer a constant in this file. It comes from the
+  artifact, alongside the model that produced the scores it judges. The old
+  `ANOMALY_THRESHOLD = -0.1` was below the lowest score the shipped model
+  could produce, so this consumer labelled every sample "Normal" and nobody
+  noticed -- all 442 rows of the recorded output say so.
+* Feature alignment is the artifact's job. This file used to build a feature
+  vector itself and reindex it against a separately-pickled column list; if
+  those ever disagreed the scores were silently wrong.
+* The attack-type classifier is consulted only for samples the detector
+  flagged, which is how it was trained.
+* No credential is hardcoded. The old default password is gone.
+"""
+import csv
+import json
+import os
+from datetime import datetime
+
+from dotenv import load_dotenv
+
+from detection.artifact import load as load_artifact
+
 load_dotenv()
 
-# --- CONFIG ---
-KAFKA_BOOTSTRAP = "localhost:9092"
-KAFKA_TOPIC = "snmp_metrics"
-OUTPUT_CSV = "snmp_consumed_ai.csv"
+KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "localhost:9092")
+KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "snmp_metrics")
+OUTPUT_CSV = os.getenv("OUTPUT_CSV", "snmp_consumed_ai.csv")
 
-ANOMALY_THRESHOLD = -0.1  # Adjust based on dataset
-
-# --- OID to feature mapping ---
+# OID -> the feature names the model was trained with.
 OID_TO_FEATURE = {
     "1.3.6.1.2.1.2.2.1.10.11": "ifInOctets11",
     "1.3.6.1.2.1.2.2.1.16.11": "ifOutOctets11",
-    "1.3.6.1.2.1.2.2.1.19.11": "ifOutDiscards11",
+    "1.3.6.1.2.1.2.2.1.19.11": "ifoutDiscards11",
     "1.3.6.1.2.1.2.2.1.11.11": "ifInUcastPkts11",
     "1.3.6.1.2.1.2.2.1.12.11": "ifInNUcastPkts11",
     "1.3.6.1.2.1.2.2.1.13.11": "ifInDiscards11",
@@ -35,7 +46,9 @@ OID_TO_FEATURE = {
     "1.3.6.1.2.1.6.12.0": "tcpRetransSegs",
     "1.3.6.1.2.1.6.9.0": "tcpCurrEstab",
     "1.3.6.1.2.1.6.8.0": "tcpEstabResets",
-    "1.3.6.1.2.1.6.5.0": "tcpActiveOpens",
+    # The dataset header is literally "tcp?ActiveOpens"; kept so the feature
+    # name matches what the model was trained on.
+    "1.3.6.1.2.1.6.5.0": "tcp?ActiveOpens",
     "1.3.6.1.2.1.7.1.0": "udpInDatagrams",
     "1.3.6.1.2.1.7.4.0": "udpOutDatagrams",
     "1.3.6.1.2.1.7.3.0": "udpInErrors",
@@ -53,31 +66,10 @@ OID_TO_FEATURE = {
     "1.3.6.1.2.1.5.14.0": "icmpOutMsgs",
     "1.3.6.1.2.1.5.23.0": "icmpOutDestUnreachs",
     "1.3.6.1.2.1.5.8.0": "icmpInEchos",
-    "1.3.6.1.2.1.5.21.0": "icmpOutEchoReps"
+    "1.3.6.1.2.1.5.21.0": "icmpOutEchoReps",
 }
 
-# --- Load models and scalers ---
-print("💾 Loading Isolation Forest and Classification models...")
-model_iforest = joblib.load("./models/isolation_forest_model.pkl")
-scaler_iforest = joblib.load("./models/scaler.pkl")
-feature_order = joblib.load("./models/feature_order.pkl")
-
-# 🧠 NEW: Load classifier, its scaler, and label encoder
-model_classifier = joblib.load("./models/anomaly_classifier.pkl")
-scaler_classifier = joblib.load("./models/classifier_scaler.pkl")
-label_encoder = joblib.load("./models/label_encoder.pkl")
-
-print("✅ Models and scalers loaded")
-
-# --- Setup MySQL ---
-db = mysql.connector.connect(
-    host=os.getenv("DB_HOST", "localhost"),
-    user=os.getenv("DB_USER", "root"),
-    password=os.getenv("DB_PASSWORD", "Aakash10"),
-    database=os.getenv("DB_NAME", "mon")
-)
-cursor = db.cursor()
-cursor.execute("""
+CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS snmp_metrics_ai (
     id INT AUTO_INCREMENT PRIMARY KEY,
     host VARCHAR(255),
@@ -87,105 +79,149 @@ CREATE TABLE IF NOT EXISTS snmp_metrics_ai (
     results JSON,
     anomaly_score FLOAT,
     anomaly_flag VARCHAR(20),
-    anomaly_type VARCHAR(50),  # 🧠 NEW
-    anomaly_timestamp VARCHAR(30)
+    anomaly_type VARCHAR(50),
+    anomaly_timestamp VARCHAR(30),
+    INDEX idx_timestamp (timestamp),
+    INDEX idx_flag (anomaly_flag)
 )
-""")
-db.commit()
+"""
 
-# --- Setup CSV ---
-with open(OUTPUT_CSV, "w", newline="") as f:
-    writer = csv.writer(f)
-    writer.writerow([
-        "host", "ip", "collector_hostname", "timestamp",
-        "feature", "value", "anomaly_score",
-        "anomaly_flag", "anomaly_type", "anomaly_timestamp"
-    ])
+INSERT_ROW = """
+INSERT INTO snmp_metrics_ai (
+    host, ip, collector_hostname, timestamp, results,
+    anomaly_score, anomaly_flag, anomaly_type, anomaly_timestamp
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
 
-# --- Kafka Consumer ---
-consumer = KafkaConsumer(
-    KAFKA_TOPIC,
-    bootstrap_servers=KAFKA_BOOTSTRAP,
-    auto_offset_reset="latest",
-    enable_auto_commit=True,
-    value_deserializer=lambda m: json.loads(m.decode("utf-8"))
-)
 
-print("📡 Waiting for SNMP messages...")
+def connect_mysql():
+    # Configuration is checked before the driver is imported, so a missing
+    # password reports itself as a missing password rather than as whichever
+    # dependency happens to be absent too.
+    password = os.getenv("DB_PASSWORD")
+    if password is None:
+        raise SystemExit(
+            "DB_PASSWORD is not set. Put it in .env or the environment; it is "
+            "no longer defaulted in the source."
+        )
 
-for msg in consumer:
-    rec = msg.value
-    results = rec.get("results", {})
+    # Imported here, not at module scope: the OID mapping and feature parsing
+    # below are useful (and testable) without a database driver installed.
+    import mysql.connector
 
-    if "error" in results:
-        print(f"⚠ Skipping {rec.get('ip')} due to error {results['error']}")
-        continue
+    return mysql.connector.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        port=int(os.getenv("DB_PORT", "3307")),
+        user=os.getenv("DB_USER", "snmpuser"),
+        password=password,
+        database=os.getenv("DB_NAME", "snmp_db"),
+    )
+
+
+def to_features(results: dict) -> dict[str, float]:
+    """Map a poll's OIDs to model features, skipping what will not parse."""
+    features: dict[str, float] = {}
+    for oid, raw in results.items():
+        name = OID_TO_FEATURE.get(oid)
+        if name is None:
+            continue
+        try:
+            features[name] = float(raw)
+        except (TypeError, ValueError):
+            continue
+    return features
+
+
+def main() -> None:
+    from kafka import KafkaConsumer
+
+    artifact = load_artifact()
+    print(f"loaded detector trained {artifact.trained_at}")
+    print(f"  threshold {artifact.threshold:.6f} "
+          f"({artifact.threshold_criterion}), "
+          f"{len(artifact.feature_names)} features")
+    print(f"  held-out F1 {artifact.metrics.get('f1')}, "
+          f"FPR {artifact.metrics.get('false_positive_rate')}")
+
+    db = connect_mysql()
+    cursor = db.cursor()
+    cursor.execute(CREATE_TABLE)
+    db.commit()
+
+    write_header = not os.path.exists(OUTPUT_CSV)
+    csv_file = open(OUTPUT_CSV, "a", newline="", encoding="utf-8")
+    csv_writer = csv.writer(csv_file)
+    if write_header:
+        csv_writer.writerow([
+            "host", "ip", "collector_hostname", "timestamp", "feature",
+            "value", "anomaly_score", "anomaly_flag", "anomaly_type",
+            "anomaly_timestamp",
+        ])
+
+    consumer = KafkaConsumer(
+        KAFKA_TOPIC,
+        bootstrap_servers=KAFKA_BOOTSTRAP,
+        auto_offset_reset="latest",
+        enable_auto_commit=True,
+        value_deserializer=lambda m: json.loads(m.decode("utf-8")),
+    )
+    print(f"consuming {KAFKA_TOPIC} from {KAFKA_BOOTSTRAP}")
 
     try:
-        # Map OIDs → feature names
-        mapped_results = {OID_TO_FEATURE.get(k, k): float(v) for k, v in results.items()}
+        for message in consumer:
+            record = message.value
+            results = record.get("results", {})
+            if "error" in results:
+                print(f"skipping {record.get('ip')}: {results['error']}")
+                continue
 
-        # Align features
-        feature_vector = pd.DataFrame([mapped_results])
-        feature_vector = feature_vector.reindex(columns=feature_order, fill_value=0)
+            features = to_features(results)
+            if not features:
+                print(f"skipping {record.get('ip')}: no usable features")
+                continue
 
-        # Scale for Isolation Forest
-        feature_vector_scaled_if = scaler_iforest.transform(feature_vector)
+            try:
+                # One call: align, scale, score, decide, and label.
+                assessment = artifact.assess([features])[0]
+            except Exception as exc:
+                print(f"scoring failed for {record.get('ip')}: {exc}")
+                continue
 
-        # Get anomaly score and flag
-        score = model_iforest.decision_function(feature_vector_scaled_if)[0]
-        anomaly_flag = "Normal" if score >= ANOMALY_THRESHOLD else "Anomaly"
-        anomaly_time = datetime.now().isoformat() if anomaly_flag == "Anomaly" else None
+            flagged_at = (datetime.now().isoformat()
+                          if assessment["is_anomaly"] else None)
 
-        # 🧠 NEW: Predict anomaly type using classifier
-        anomaly_type = None
-        if anomaly_flag == "Anomaly":
-            feature_vector_scaled_cls = scaler_classifier.transform(feature_vector)
-            pred_class = model_classifier.predict(feature_vector_scaled_cls)
-            anomaly_type = label_encoder.inverse_transform(pred_class)[0]
+            cursor.execute(INSERT_ROW, (
+                record.get("host"), record.get("ip"),
+                record.get("collector_hostname"), record.get("timestamp"),
+                json.dumps(features), assessment["score"],
+                assessment["flag"], assessment["type"], flagged_at,
+            ))
+            db.commit()
 
-        # Insert into MySQL
-        cursor.execute("""
-            INSERT INTO snmp_metrics_ai (
-                host, ip, collector_hostname, timestamp, results,
-                anomaly_score, anomaly_flag, anomaly_type, anomaly_timestamp
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """, (
-            rec.get("host"),
-            rec.get("ip"),
-            rec.get("collector_hostname"),
-            rec.get("timestamp"),
-            json.dumps(mapped_results),
-            score,
-            anomaly_flag,
-            anomaly_type,
-            anomaly_time
-        ))
-        db.commit()
-
-        # Append to CSV
-        with open(OUTPUT_CSV, "a", newline="") as f:
-            writer = csv.writer(f)
-            for feature, value in mapped_results.items():
-                writer.writerow([
-                    rec.get("host"),
-                    rec.get("ip"),
-                    rec.get("collector_hostname"),
-                    rec.get("timestamp"),
-                    feature,
-                    value,
-                    score,
-                    anomaly_flag,
-                    anomaly_type,
-                    anomaly_time
+            for name, value in features.items():
+                csv_writer.writerow([
+                    record.get("host"), record.get("ip"),
+                    record.get("collector_hostname"), record.get("timestamp"),
+                    name, value, assessment["score"], assessment["flag"],
+                    assessment["type"], flagged_at,
                 ])
+            csv_file.flush()
 
-        # Console output
-        if anomaly_flag == "Anomaly":
-            print(f"🚨 {rec.get('ip')} @ {rec.get('timestamp')} → ANOMALY ({anomaly_type}) at {anomaly_time} (score={score:.3f})")
-        else:
-            print(f"✅ {rec.get('ip')} @ {rec.get('timestamp')} → Normal (score={score:.3f})")
+            if assessment["is_anomaly"]:
+                print(f"ANOMALY {record.get('ip')} "
+                      f"({assessment['type'] or 'unclassified'}) "
+                      f"score={assessment['score']:.4f}")
+            else:
+                print(f"normal  {record.get('ip')} "
+                      f"score={assessment['score']:.4f}")
+    except KeyboardInterrupt:
+        print("stopping")
+    finally:
+        csv_file.close()
+        cursor.close()
+        db.close()
+        consumer.close()
 
-    except Exception as e:
-        print(f"❌ Processing error: {e}")
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,17 @@
 .env
-.snmp_consumed_ai.csv
-#inventory.csv  
-# IMPORTANT: Interface OIDs (like ifInOctets) are per-interface, not per-device.
-# You must append an index suffix (e.g., '.1', '.2') to the OID to select a specific port.
-# This config defaults to '.1', which is typically the primary interface (e.g., eth0).
+*.env.local
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Trained model weights: regenerate with `python -m detection.train`.
+# The readable metrics sidecar (models/anomaly_detector.json) IS tracked.
+models/*.joblib
+models/*.pkl
+*.pkl
+
+frontend/node_modules/
+frontend/dist/
