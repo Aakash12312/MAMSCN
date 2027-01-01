@@ -6,7 +6,7 @@ export interface Health {
   rows?: number; database?: string; path?: string; note?: string; error?: string;
 }
 export interface Summary {
-  samples: number; anomalies: number; anomaly_rate: number;
+  samples: number; unavailable: number; anomalies: number; anomaly_rate: number;
   devices: number; last_seen: string | null; window_minutes: number;
 }
 export interface Point {

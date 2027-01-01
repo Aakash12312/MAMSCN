@@ -11,7 +11,9 @@ export function Tiles({ summary }: { summary: Summary | null }) {
   return (
     <div className="tiles">
       <Tile label="Samples" value={summary.samples.toLocaleString()}
-            note={`last ${summary.window_minutes} min`} />
+            note={summary.unavailable > 0
+              ? `last ${summary.window_minutes} min · ${summary.unavailable} poll(s) failed`
+              : `last ${summary.window_minutes} min`} />
       <Tile label="Anomalies" value={summary.anomalies.toLocaleString()}
             cls={summary.anomalies > 0 ? "bad" : ""} />
       <Tile label="Anomaly rate" value={`${rate}%`} cls={rateClass} />

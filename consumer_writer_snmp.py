@@ -171,8 +171,22 @@ def main() -> None:
         for message in consumer:
             record = message.value
             results = record.get("results", {})
-            if "error" in results:
-                print(f"skipping {record.get('ip')}: {results['error']}")
+
+            # A failed poll is recorded, not skipped. Dropping it made an
+            # unreachable device indistinguishable from a quiet one: the
+            # gap simply did not appear anywhere. The score is NULL because
+            # nothing was measured -- never 0, which would read as "no
+            # traffic".
+            if record.get("ok") is False or "error" in results:
+                reason = results.get("error", "unknown")
+                cursor.execute(INSERT_ROW, (
+                    record.get("host"), record.get("ip"),
+                    record.get("collector_hostname"), record.get("timestamp"),
+                    json.dumps({"error": reason}), None, "Unavailable",
+                    None, datetime.now().isoformat(),
+                ))
+                db.commit()
+                print(f"unavailable {record.get('ip')}: {reason}")
                 continue
 
             features = to_features(results)
