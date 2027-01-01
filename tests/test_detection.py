@@ -161,3 +161,74 @@ def test_loading_a_wrong_version_is_refused(tmp_path, ds):
     save(artifact, tmp_path)
     with pytest.raises(ValueError, match="version"):
         load(tmp_path)
+
+
+# ----------------------------------------------- the ported consumer
+def test_consumer_oid_map_matches_the_trained_features():
+    """A consumer feature name that the model never saw is silently imputed
+    as zero, so the mapping and the artifact must agree exactly."""
+    from consumer_writer_snmp import OID_TO_FEATURE
+    from detection.artifact import load
+
+    artifact = load()
+    mapped = set(OID_TO_FEATURE.values())
+    trained = set(artifact.feature_names)
+    assert mapped == trained, (
+        f"only in consumer: {sorted(mapped - trained)}; "
+        f"only in model: {sorted(trained - mapped)}"
+    )
+
+
+def test_consumer_parses_a_poll_into_features():
+    from consumer_writer_snmp import OID_TO_FEATURE, to_features
+
+    oid = next(iter(OID_TO_FEATURE))
+    features = to_features({oid: "1234", "1.2.3.unmapped": "5",
+                            "1.3.6.1.2.1.6.10.0": "not a number"})
+    assert features[OID_TO_FEATURE[oid]] == 1234.0
+    assert "1.2.3.unmapped" not in features      # unmapped OIDs dropped
+    assert len(features) == 1                    # unparseable value dropped
+
+
+def test_assess_flags_attacks_and_spares_normal(ds):
+    """End to end through the interface the consumer uses."""
+    from detection.artifact import load
+
+    artifact = load()
+    frame_rows = [dict(zip(artifact.feature_names, row))
+                  for row in ds.X_test[:200]]
+    # ds.X_test is already scaled; assess expects raw, so invert first.
+    raw = ds.scaler.inverse_transform(ds.X_test[:200])
+    frame_rows = [dict(zip(artifact.feature_names, row)) for row in raw]
+
+    results = artifact.assess(frame_rows)
+    flags = np.array([r["is_anomaly"] for r in results])
+    truth = ds.y_test[:200].astype(bool)
+
+    assert flags.sum() > 0                       # it fires, unlike the old one
+    assert (flags == truth).mean() > 0.9
+    # Types are only assigned to flagged rows.
+    for result in results:
+        if not result["is_anomaly"]:
+            assert result["type"] is None
+
+
+def test_flagged_samples_get_an_attack_type(ds):
+    from detection.artifact import load
+
+    artifact = load()
+    raw = ds.scaler.inverse_transform(ds.X_test)
+    attacks = raw[ds.y_test == 1][:50]
+    results = artifact.assess([dict(zip(artifact.feature_names, row))
+                               for row in attacks])
+    named = [r["type"] for r in results if r["is_anomaly"]]
+    assert named and all(n is not None for n in named)
+
+
+def test_consumer_refuses_to_start_without_a_password(monkeypatch):
+    """The old default password is gone; absence must fail loudly."""
+    import consumer_writer_snmp as consumer
+
+    monkeypatch.delenv("DB_PASSWORD", raising=False)
+    with pytest.raises(SystemExit, match="DB_PASSWORD"):
+        consumer.connect_mysql()

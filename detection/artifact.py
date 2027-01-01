@@ -20,7 +20,7 @@ import numpy as np
 
 ARTIFACT_DIR = Path("models")
 ARTIFACT_NAME = "anomaly_detector.joblib"
-ARTIFACT_VERSION = 2
+ARTIFACT_VERSION = 3
 
 
 @dataclass
@@ -46,11 +46,15 @@ class Artifact:
     sklearn_version: str = ""
     python_version: str = ""
     notes: str = ""
+    # Optional: names the attack type of samples the detector flagged.
+    classifier: Any = None
+    label_encoder: Any = None
+    classifier_metrics: dict[str, Any] = field(default_factory=dict)
 
     def summary(self) -> dict[str, Any]:
         """Everything except the estimators -- safe to serve as JSON."""
         return {k: v for k, v in asdict(self).items()
-                if k not in ("model", "scaler")}
+                if k not in ("model", "scaler", "classifier", "label_encoder")}
 
     # ------------------------------------------------------------ scoring
     def score(self, X: np.ndarray) -> np.ndarray:
@@ -60,6 +64,41 @@ class Artifact:
     def predict(self, X: np.ndarray) -> np.ndarray:
         """1 = anomaly."""
         return (self.score(X) < self.threshold).astype(int)
+
+    def classify(self, X: np.ndarray) -> list[str | None]:
+        """Attack type per row, or None when no classifier is present."""
+        if self.classifier is None or self.label_encoder is None:
+            return [None] * len(X)
+        encoded = self.classifier.predict(self.scaler.transform(X))
+        return [str(v) for v in self.label_encoder.inverse_transform(encoded)]
+
+    def assess(self, rows: list[dict[str, float]]) -> list[dict[str, Any]]:
+        """Score, decide, and label in one call.
+
+        The consumer used to do this itself: align features, scale, score,
+        compare against a constant it held, then scale again for a second
+        model. Every one of those steps was a chance for the serving code to
+        drift from the trained model, and one of them did.
+        """
+        import pandas as pd
+
+        frame = pd.DataFrame(rows).reindex(columns=self.feature_names,
+                                           fill_value=0.0)
+        X = frame.to_numpy(dtype=float)
+        scores = self.score(X)
+        flags = scores < self.threshold
+
+        types: list[str | None] = [None] * len(rows)
+        if flags.any():
+            named = self.classify(X[flags])
+            for position, name in zip(np.flatnonzero(flags), named):
+                types[int(position)] = name
+
+        return [
+            {"score": float(score), "is_anomaly": bool(flag),
+             "flag": "Anomaly" if flag else "Normal", "type": attack_type}
+            for score, flag, attack_type in zip(scores, flags, types)
+        ]
 
     def score_rows(self, rows: list[dict[str, float]]) -> np.ndarray:
         """Score raw feature dicts, aligned to this artifact's feature order.

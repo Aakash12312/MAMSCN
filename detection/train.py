@@ -23,6 +23,7 @@ import sklearn
 from detection import data
 from detection.anomaly import NoveltyDetector, evaluate, per_class_recall
 from detection.artifact import ARTIFACT_VERSION, Artifact, save
+from detection.classify import evaluate_classifier, train_classifier
 
 def train(
     dataset_path: str | Path = data.DEFAULT_DATASET,
@@ -40,6 +41,10 @@ def train(
     predictions = detector.predict(ds.X_test)
     metrics = evaluate(scores, predictions, ds.y_test)
 
+    classifier, encoder = train_classifier(ds.X_train, ds.labels_train)
+    classifier_metrics = evaluate_classifier(classifier, encoder,
+                                             ds.X_test, ds.labels_test)
+
     artifact = Artifact(
         version=ARTIFACT_VERSION,
         model=detector.model,
@@ -56,7 +61,11 @@ def train(
         sklearn_version=sklearn.__version__,
         python_version=platform.python_version(),
         notes=("Isolation Forest fitted on normal traffic only; the threshold "
-               "is chosen on a validation split, not hardcoded."),
+               "is chosen on a validation split, not hardcoded. A supervised "
+               "classifier names the attack type of flagged samples only."),
+        classifier=classifier,
+        label_encoder=encoder,
+        classifier_metrics=classifier_metrics,
     )
     return artifact, ds
 
@@ -83,6 +92,10 @@ def main() -> None:
     print("\nrecall by class (normal = specificity):")
     for key, value in artifact.per_class_recall.items():
         print(f"  {key:12} {value}")
+    if artifact.classifier_metrics:
+        print(f"\nattack-type classifier (flagged samples only): "
+              f"accuracy {artifact.classifier_metrics['accuracy']}, "
+              f"macro F1 {artifact.classifier_metrics['macro_f1']}")
     print(f"\nsaved {path}")
 
 

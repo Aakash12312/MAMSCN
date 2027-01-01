@@ -56,7 +56,11 @@ python -m detection.benchmark      # the table above
 
 cd frontend && npm install && npm run build && cd ..
 uvicorn api.main:app --port 8000   # dashboard at http://localhost:8000
+python consumer_writer_snmp.py     # live scoring; needs Kafka + MySQL
 ```
+
+`DB_PASSWORD` must be set in `.env` or the environment. It used to be
+defaulted in the source and is not any more.
 
 For frontend development, run `npm run dev` (port 5173) alongside the API;
 Vite proxies `/api` to port 8000.
@@ -71,6 +75,7 @@ though it were live would be worse than one that failed.
 detection/
   data.py        loading, splitting, scaling (fitted on train only)
   anomaly.py     the novelty detector and threshold selection
+  classify.py    attack-type classifier, for flagged samples only
   artifact.py    the saved model: weights, threshold, metrics, versions
   train.py       CLI
   benchmark.py   the comparison table above
@@ -78,7 +83,7 @@ api/
   sources.py     MySQL, or the recorded CSV, behind one interface
   main.py        FastAPI; serves the built frontend too
 frontend/        React + Vite + Recharts
-tests/           23 tests, no MySQL or Kafka needed
+tests/           28 tests, no MySQL or Kafka needed
 ```
 
 The threshold travels inside the artifact rather than sitting in the consumer
@@ -93,6 +98,7 @@ scores it judges — which is how the original bug survived.
 - One dataset column is named `tcp?ActiveOpens`, apparently a corrupted
   header. It is carried through as-is so feature order stays faithful to the
   source.
-- `consumer_writer_snmp.py` still holds the old `ANOMALY_THRESHOLD = -0.1`
-  and loads the old artifacts. It needs porting to `detection.artifact` —
-  until then the live pipeline keeps the bug described above.
+- The attack-type classifier is supervised, so it can only name the eight
+  attack types it was trained on. It sits *behind* the detector for that
+  reason: novel traffic is still caught as an anomaly even when its label is
+  wrong.

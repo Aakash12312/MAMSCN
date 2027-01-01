@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "feature_names": [
     "ifInOctets11",
     "ifOutOctets11",
@@ -38,7 +38,7 @@
   ],
   "threshold": -0.09647504507637887,
   "threshold_criterion": "f1",
-  "trained_at": "2027-01-01T16:12:21.176700+00:00",
+  "trained_at": "2027-01-01T16:23:10.288348+00:00",
   "metrics": {
     "roc_auc": 0.9835,
     "average_precision": 0.9918,
@@ -61,5 +61,18 @@
   "training_rows": 360,
   "sklearn_version": "1.10.0",
   "python_version": "3.12.10",
-  "notes": "Isolation Forest fitted on normal traffic only; the threshold is chosen on a validation split, not hardcoded."
+  "notes": "Isolation Forest fitted on normal traffic only; the threshold is chosen on a validation split, not hardcoded. A supervised classifier names the attack type of flagged samples only.",
+  "classifier_metrics": {
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
+    "per_class_f1": {
+      "bruteForce": 1.0,
+      "httpFlood": 1.0,
+      "icmp-echo": 1.0,
+      "slowloris": 1.0,
+      "slowpost": 1.0,
+      "tcp-syn": 1.0,
+      "udp-flood": 1.0
+    }
+  }
 }
