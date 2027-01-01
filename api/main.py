@@ -76,6 +76,31 @@ def anomalies(
     return source().anomalies(minutes, limit)
 
 
+@app.get("/api/anomaly-types")
+def anomaly_types(minutes: int = Query(1440, ge=1, le=10080)) -> list[dict[str, Any]]:
+    return source().anomaly_types(minutes)
+
+
+@app.get("/api/score-histogram")
+def score_histogram(
+    minutes: int = Query(1440, ge=1, le=10080),
+    bins: int = Query(24, ge=4, le=60),
+) -> dict[str, Any]:
+    """Score distribution, with the model's threshold so it can be drawn.
+
+    The threshold comes from the artifact rather than the caller: a chart
+    that drew the boundary in the wrong place would be worse than one that
+    drew none.
+    """
+    result = source().score_histogram(minutes, bins)
+    try:
+        from detection.artifact import load
+        result["threshold"] = load().threshold
+    except Exception:
+        result["threshold"] = None
+    return result
+
+
 @app.get("/api/devices")
 def devices(minutes: int = Query(1440, ge=1, le=10080)) -> list[dict[str, Any]]:
     return source().devices(minutes)

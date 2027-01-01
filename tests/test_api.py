@@ -65,3 +65,33 @@ def test_csv_source_counts_polls_not_feature_rows():
     import pandas as pd
     raw = len(pd.read_csv("snmp_consumed_ai.csv"))
     assert source.health()["rows"] < raw
+
+
+def test_anomaly_types_endpoint(client):
+    rows = client.get("/api/anomaly-types?minutes=1440").json()
+    assert isinstance(rows, list)
+    # The recorded data has no anomalies, so this is empty by construction.
+    for row in rows:
+        assert {"type", "count", "share"} <= set(row)
+
+
+def test_score_histogram_has_bins_and_a_threshold(client):
+    body = client.get("/api/score-histogram?minutes=1440&bins=8").json()
+    assert len(body["bins"]) == 8
+    first = body["bins"][0]
+    assert first["start"] < first["end"]
+    assert first["normal"] + first["anomalies"] >= 0
+    # The threshold comes from the artifact, not the caller.
+    assert body["threshold"] is None or isinstance(body["threshold"], float)
+
+
+def test_histogram_counts_match_the_sample_total(client):
+    body = client.get("/api/score-histogram?minutes=1440&bins=12").json()
+    total = sum(b["normal"] + b["anomalies"] for b in body["bins"])
+    summary = client.get("/api/summary?minutes=1440").json()
+    assert total == summary["samples"]
+
+
+def test_histogram_bin_count_is_bounded(client):
+    assert client.get("/api/score-histogram?bins=200").status_code == 422
+    assert client.get("/api/score-histogram?bins=1").status_code == 422

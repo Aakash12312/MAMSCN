@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 TABLE = "snmp_metrics_ai"
@@ -76,6 +77,54 @@ class DataSource(ABC):
         hits = frame[frame["anomaly_flag"] == "Anomaly"]
         hits = hits.sort_values("timestamp", ascending=False).head(limit)
         return [_row(r) for r in hits.to_dict("records")]
+
+    def anomaly_types(self, minutes: int = 1440) -> list[dict]:
+        """How many of each attack type, for the window."""
+        frame = self.recent(minutes, limit=50_000)
+        if frame.empty:
+            return []
+        hits = frame[frame["anomaly_flag"] == "Anomaly"]
+        if hits.empty:
+            return []
+        counts = (hits["anomaly_type"].fillna("unclassified")
+                  .value_counts().sort_values(ascending=False))
+        total = int(counts.sum())
+        return [{"type": str(name), "count": int(value),
+                 "share": round(int(value) / total, 4)}
+                for name, value in counts.items()]
+
+    def score_histogram(self, minutes: int = 1440, bins: int = 24) -> dict:
+        """Score distribution, split at the decision boundary.
+
+        The shape is the useful part: a detector whose normal and anomalous
+        populations overlap at the threshold is making close calls, and that
+        is invisible in a count of alerts.
+        """
+        frame = self.recent(minutes, limit=50_000)
+        if frame.empty or frame["anomaly_score"].isna().all():
+            return {"bins": [], "threshold": None}
+        scores = pd.to_numeric(frame["anomaly_score"], errors="coerce").dropna()
+        if scores.empty:
+            return {"bins": [], "threshold": None}
+
+        counts, edges = np.histogram(scores, bins=bins)
+        flags = frame.loc[scores.index, "anomaly_flag"]
+        anomalous = pd.to_numeric(
+            frame.loc[flags == "Anomaly", "anomaly_score"], errors="coerce"
+        ).dropna()
+        anomaly_counts, _ = np.histogram(anomalous, bins=edges)
+
+        return {
+            "bins": [
+                {"start": round(float(edges[i]), 5),
+                 "end": round(float(edges[i + 1]), 5),
+                 "centre": round(float((edges[i] + edges[i + 1]) / 2), 5),
+                 "anomalies": int(anomaly_counts[i]),
+                 "normal": int(counts[i] - anomaly_counts[i])}
+                for i in range(len(counts))
+            ],
+            "threshold": None,     # filled in by the API from the artifact
+        }
 
     def devices(self, minutes: int = 1440) -> list[dict]:
         frame = self.recent(minutes, limit=50_000)

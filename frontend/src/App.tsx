@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import type { Anomaly, Device, Health, ModelInfo, Point, Summary } from "./api";
+import type {
+  Anomaly, AnomalyType, Device, Health, Histogram, ModelInfo, Point, Summary,
+} from "./api";
 import { Tiles } from "./components/Tiles";
 import { Timeline } from "./components/Timeline";
+import { ScoreTimeline } from "./components/ScoreTimeline";
+import { TypeBreakdown } from "./components/TypeBreakdown";
+import { ScoreDistribution } from "./components/ScoreDistribution";
 import { Anomalies, Devices, Model } from "./components/Tables";
 
 const WINDOWS = [
@@ -20,6 +25,8 @@ export default function App() {
   const [points, setPoints] = useState<Point[]>([]);
   const [anomalies, setAnomalies] = useState<Anomaly[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [types, setTypes] = useState<AnomalyType[]>([]);
+  const [histogram, setHistogram] = useState<Histogram>({ bins: [], threshold: null });
   const [model, setModel] = useState<ModelInfo | null>(null);
   const [modelError, setModelError] = useState<string>();
   const [error, setError] = useState<string>();
@@ -30,15 +37,17 @@ export default function App() {
   const load = useCallback(async () => {
     setError(undefined);
     try {
-      const [h, s, p, a, d] = await Promise.all([
+      const [h, s, p, a, d, t, g] = await Promise.all([
         api.health(),
         api.summary(chosen.minutes),
         api.series(chosen.minutes, chosen.bucket),
         api.anomalies(chosen.minutes),
         api.devices(chosen.minutes),
+        api.anomalyTypes(chosen.minutes),
+        api.scoreHistogram(chosen.minutes),
       ]);
       setHealth(h); setSummary(s); setPoints(p);
-      setAnomalies(a); setDevices(d);
+      setAnomalies(a); setDevices(d); setTypes(t); setHistogram(g);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -77,7 +86,9 @@ export default function App() {
       {health && !live && (
         <p className="sub" style={{ marginTop: 6 }}>
           {health.note ?? "Reading recorded data"} — start the pipeline and
-          MySQL for live telemetry.
+          MySQL for live telemetry. The recorded scores were produced by the
+          previous model, so the threshold drawn on the score charts is the
+          current one and does not correspond to them.
         </p>
       )}
 
@@ -97,6 +108,9 @@ export default function App() {
 
       <Tiles summary={summary} />
       <Timeline points={points} />
+      <ScoreTimeline points={points} threshold={histogram.threshold} />
+      <ScoreDistribution data={histogram} />
+      <TypeBreakdown rows={types} />
       <Anomalies rows={anomalies} />
       <Devices rows={devices} />
       <Model info={model} error={modelError} />
