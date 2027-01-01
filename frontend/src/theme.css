@@ -71,6 +71,21 @@ button:hover { border-color: #454545; }
 .panel h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
 .panel .hint { color: var(--text-secondary); font-size: 12px; margin: 0 0 14px; }
 
+/* Two panels side by side on a wide screen, stacked below ~960px.
+   auto-fit does the breakpoint, so there is no media query to keep in sync
+   with the panel widths. */
+.row-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+  /* Let each panel be its own height. Stretching makes an empty panel as
+     tall as the chart beside it, which is a lot of space to say "nothing
+     here". */
+  align-items: start;
+}
+.row-2 > .panel { margin-top: 0; }
+
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th {
   text-align: left; color: var(--text-secondary); font-weight: 500;
@@ -80,7 +95,7 @@ td { padding: 7px 10px 7px 0; border-bottom: 1px solid #242424; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }
 tr:last-child td { border-bottom: none; }
 
-.empty { color: var(--text-secondary); padding: 22px 0; text-align: center; }
+.empty { color: var(--text-secondary); padding: 16px 0; text-align: center; }
 .error {
   border: 1px solid #5a2a2a; background: #241616; color: #f0b3b3;
   border-radius: var(--radius); padding: 12px 14px; margin-top: 16px; font-size: 13px;

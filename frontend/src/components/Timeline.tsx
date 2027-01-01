@@ -28,6 +28,10 @@ export function Timeline({ points }: { points: Point[] }) {
     );
   }
 
+  // A smooth line through a handful of points implies readings that were
+  // never taken; show the samples themselves when there are few.
+  const sparse = points.length <= 12;
+
   return (
     <div className="panel">
       <h2>Activity over time</h2>
@@ -48,10 +52,14 @@ export function Timeline({ points }: { points: Point[] }) {
           <YAxis stroke={AXIS} tick={{ fontSize: 11 }} tickLine={false}
                  axisLine={false} allowDecimals={false} width={44} />
           <Tooltip content={<ChartTooltip />} cursor={{ stroke: "#555", strokeWidth: 1 }} />
-          <Line type="monotone" dataKey="samples" stroke={SAMPLES} strokeWidth={2}
-                dot={false} activeDot={{ r: 4 }} name="Samples" />
-          <Line type="monotone" dataKey="anomalies" stroke={ANOMALIES} strokeWidth={2}
-                dot={false} activeDot={{ r: 4 }} name="Anomalies" />
+          <Line type={sparse ? "linear" : "monotone"} dataKey="samples"
+                stroke={SAMPLES} strokeWidth={2}
+                dot={sparse ? { r: 3, fill: SAMPLES, strokeWidth: 0 } : false}
+                activeDot={{ r: 4 }} name="Samples" />
+          <Line type={sparse ? "linear" : "monotone"} dataKey="anomalies"
+                stroke={ANOMALIES} strokeWidth={2}
+                dot={sparse ? { r: 3, fill: ANOMALIES, strokeWidth: 0 } : false}
+                activeDot={{ r: 4 }} name="Anomalies" />
         </LineChart>
       </ResponsiveContainer>
 

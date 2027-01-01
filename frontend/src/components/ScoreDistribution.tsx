@@ -27,13 +27,27 @@ export function ScoreDistribution({ data }: { data: Histogram }) {
   }
 
   const anyAnomalies = data.bins.some(b => b.anomalies > 0);
+  const lo = data.bins[0].start;
+  const hi = data.bins[data.bins.length - 1].end;
+  // Only draw the boundary when it is actually inside the plotted range.
+  // Snapping an out-of-range threshold to the nearest bin would put the
+  // line somewhere it is not, and the caption below says so in words instead.
+  const inRange = data.threshold !== null &&
+                  data.threshold >= lo && data.threshold <= hi;
+  // Enough decimals to tell the bins apart: scores can span a very narrow
+  // range, where three decimals render every tick identically.
+  const span = hi - lo;
+  const decimals = span > 0 ? Math.min(6, Math.max(3, Math.ceil(-Math.log10(span)) + 2)) : 4;
+  const tickEvery = Math.max(1, Math.ceil(data.bins.length / 6));
 
   return (
     <div className="panel">
       <h2>Score distribution</h2>
       <p className="hint">
-        How many samples landed at each score. Everything left of the dashed
-        line is flagged.
+        How many samples landed at each score.{" "}
+        {inRange
+          ? "Everything left of the dashed line is flagged."
+          : "The decision boundary falls outside this range — see below."}
       </p>
 
       {anyAnomalies && (
@@ -50,14 +64,17 @@ export function ScoreDistribution({ data }: { data: Histogram }) {
           <CartesianGrid stroke={GRID} vertical={false} />
           <XAxis dataKey="centre" stroke={AXIS} tick={{ fontSize: 11 }}
                  tickLine={false} axisLine={{ stroke: GRID }}
-                 tickFormatter={(v: number) => v.toFixed(3)} />
+                 interval={tickEvery - 1} minTickGap={24}
+                 tickFormatter={(v: number) => v.toFixed(decimals)} />
           <YAxis stroke={AXIS} tick={{ fontSize: 11 }} tickLine={false}
                  axisLine={false} allowDecimals={false} width={44} />
           <Tooltip cursor={{ fill: "#ffffff0d" }} content={<BinTooltip />} />
-          {data.threshold !== null && (
-            <ReferenceLine x={nearestCentre(data, data.threshold)}
+          {inRange && (
+            <ReferenceLine x={nearestCentre(data, data.threshold as number)}
                            stroke={ANOMALY} strokeDasharray="5 4"
-                           strokeWidth={2} />
+                           strokeWidth={2}
+                           label={{ value: "threshold", position: "top",
+                                    fill: ANOMALY, fontSize: 11 }} />
           )}
           {/* Stacked: each bin is one population split by the decision, so
               the bar height stays the true count for that score range. */}
@@ -70,10 +87,13 @@ export function ScoreDistribution({ data }: { data: Histogram }) {
       {data.threshold !== null && (
         <p className="hint" style={{ marginTop: 10, marginBottom: 0 }}>
           Threshold {data.threshold.toFixed(5)}. Scores run{" "}
-          {data.bins[0].start.toFixed(4)} to{" "}
-          {data.bins[data.bins.length - 1].end.toFixed(4)}.
-          {data.threshold < data.bins[0].start &&
-            " The threshold is below every observed score, so nothing can fire."}
+          {lo.toFixed(5)} to {hi.toFixed(5)}.
+          {!inRange && data.threshold < lo &&
+            " The threshold is below every observed score, so nothing here could"
+            + " fire — it is off the left of this chart, not drawn on it."}
+          {!inRange && data.threshold > hi &&
+            " The threshold is above every observed score, so everything here"
+            + " would fire — it is off the right of this chart, not drawn on it."}
         </p>
       )}
     </div>

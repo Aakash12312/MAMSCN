@@ -109,10 +109,19 @@ export default function App() {
       <Tiles summary={summary} />
       <Timeline points={points} />
       <ScoreTimeline points={points} threshold={histogram.threshold} />
-      <ScoreDistribution data={histogram} />
-      <TypeBreakdown rows={types} />
-      <Anomalies rows={anomalies} />
-      <Devices rows={devices} />
+
+      {/* Paired: the distribution needs width, the type breakdown does not,
+          and together they fill a wide screen instead of adding scroll. */}
+      <div className="row-2">
+        <ScoreDistribution data={histogram} />
+        <TypeBreakdown rows={types} />
+      </div>
+
+      <div className="row-2">
+        <Anomalies rows={anomalies} />
+        <Devices rows={devices} />
+      </div>
+
       <Model info={model} error={modelError} />
     </div>
   );

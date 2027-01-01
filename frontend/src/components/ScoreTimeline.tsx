@@ -64,9 +64,11 @@ export function ScoreTimeline(
               label={{ value: "threshold", position: "right",
                        fill: THRESHOLD, fontSize: 11 }} />
           )}
-          <Line type="monotone" dataKey="mean_score" stroke={SCORE}
-                strokeWidth={2} dot={false} activeDot={{ r: 4 }}
-                name="Mean score" />
+          <Line type={scored.length <= 12 ? "linear" : "monotone"}
+                dataKey="mean_score" stroke={SCORE} strokeWidth={2}
+                dot={scored.length <= 12
+                     ? { r: 3, fill: SCORE, strokeWidth: 0 } : false}
+                activeDot={{ r: 4 }} name="Mean score" />
         </LineChart>
       </ResponsiveContainer>
 
