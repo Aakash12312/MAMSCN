@@ -1,32 +1,23 @@
-# React + TypeScript + Vite
+# MAMSCN dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + Vite + Recharts. Replaces the Grafana panels.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev     # :5173, proxies /api to FastAPI on :8000
+npm run build   # -> dist/, which the FastAPI app serves at /
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The API must be running for any data to appear: `uvicorn api.main:app --port 8000`.
+
+| file | what it does |
+|---|---|
+| `src/api.ts` | typed client; every call goes through `/api` |
+| `src/App.tsx` | window selector, 15s polling, layout |
+| `src/components/Tiles.tsx` | samples, anomalies, rate, devices |
+| `src/components/Timeline.tsx` | samples vs anomalies over time, one y-axis |
+| `src/components/Tables.tsx` | recent anomalies, devices, and the model card |
+| `src/theme.css` | dark theme; chart colours live here as CSS variables |
+
+The two chart series use a palette checked for colour-vision separation
+against the dark surface. If you change them, keep the contrast.
