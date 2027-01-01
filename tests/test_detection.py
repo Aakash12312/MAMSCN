@@ -232,3 +232,65 @@ def test_consumer_refuses_to_start_without_a_password(monkeypatch):
     monkeypatch.delenv("DB_PASSWORD", raising=False)
     with pytest.raises(SystemExit, match="DB_PASSWORD"):
         consumer.connect_mysql()
+
+
+# ------------------------------------------------ the ported producer
+def test_producer_inventory_parses():
+    from snmp_producer import load_inventory
+
+    devices = load_inventory("inventory.csv")
+    assert devices
+    for device in devices:
+        assert device.port > 0
+        assert device.oids
+        assert ":" in device.address
+
+
+def test_producer_skips_unusable_rows(tmp_path):
+    from snmp_producer import load_inventory
+
+    path = tmp_path / "inv.csv"
+    path.write_text(
+        "hostname,ip,community,oids\n"
+        "good,10.0.0.1:161,public,1.3.6.1.2.1.1.3.0\n"
+        "no-oids,10.0.0.2:161,public,\n"
+        "bad-port,10.0.0.3:abc,public,1.3.6.1.2.1.1.3.0\n"
+        "blank,,public,1.3.6.1.2.1.1.3.0\n",
+        encoding="utf-8")
+    devices = load_inventory(path)
+    assert [d.hostname for d in devices] == ["good"]
+
+
+def test_producer_defaults_the_snmp_port(tmp_path):
+    from snmp_producer import load_inventory
+
+    path = tmp_path / "inv.csv"
+    path.write_text("hostname,ip,community,oids\nx,10.0.0.9,public,1.3.6.1.2.1.1.3.0\n",
+                    encoding="utf-8")
+    assert load_inventory(path)[0].port == 161
+
+
+def test_inventory_covers_every_feature_the_model_expects():
+    """A feature no device polls is imputed as zero at scoring time, with no
+    error anywhere."""
+    from consumer_writer_snmp import OID_TO_FEATURE
+    from detection.artifact import load
+    from snmp_producer import load_inventory
+
+    supplied = {OID_TO_FEATURE[oid] for d in load_inventory("inventory.csv")
+                for oid in d.oids if oid in OID_TO_FEATURE}
+    assert set(load().feature_names) - supplied == set()
+
+
+def test_producer_csv_log_appends_rather_than_truncating(tmp_path):
+    """It used to open the log with "w" at import, so every restart
+    destroyed the history."""
+    from snmp_producer import append_csv
+
+    path = tmp_path / "polled.csv"
+    record = {"host": "h", "ip": "1.2.3.4:161", "collector_hostname": "c",
+              "timestamp": "t", "ok": True, "results": {"1.3.6": "7"}}
+    append_csv(path, [record])
+    append_csv(path, [record])
+    lines = path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 3          # one header, two data rows

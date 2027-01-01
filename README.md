@@ -77,6 +77,8 @@ python -m detection.benchmark      # the table above
 
 cd frontend && npm install && npm run build && cd ..
 uvicorn api.main:app --port 8000   # dashboard at http://localhost:8000
+python snmp_producer.py --check    # parse inventory, check model coverage
+python snmp_producer.py            # poll and publish; needs Kafka
 python consumer_writer_snmp.py     # live scoring; needs Kafka + MySQL
 ```
 
@@ -105,7 +107,7 @@ api/
   sources.py     MySQL, or the recorded CSV, behind one interface
   main.py        FastAPI; serves the built frontend too
 frontend/        React + Vite + Recharts
-tests/           28 tests, no MySQL or Kafka needed
+tests/           37 tests, no MySQL or Kafka needed
 ```
 
 The threshold travels inside the artifact rather than sitting in the consumer

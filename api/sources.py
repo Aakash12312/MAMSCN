@@ -35,13 +35,19 @@ class DataSource(ABC):
     def summary(self, minutes: int = 60) -> dict[str, Any]:
         frame = self.recent(minutes, limit=50_000)
         if frame.empty:
-            return {"samples": 0, "anomalies": 0, "anomaly_rate": 0.0,
-                    "devices": 0, "last_seen": None, "window_minutes": minutes}
+            return {"samples": 0, "unavailable": 0, "anomalies": 0,
+                    "anomaly_rate": 0.0, "devices": 0, "last_seen": None,
+                    "window_minutes": minutes}
         anomalies = int((frame["anomaly_flag"] == "Anomaly").sum())
+        # Polls that failed: counted apart from samples, because nothing was
+        # measured and the rate should not be diluted by them.
+        unavailable = int((frame["anomaly_flag"] == "Unavailable").sum())
+        scored = max(len(frame) - unavailable, 1)
         return {
-            "samples": int(len(frame)),
+            "samples": int(len(frame)) - unavailable,
+            "unavailable": unavailable,
             "anomalies": anomalies,
-            "anomaly_rate": round(anomalies / len(frame), 4),
+            "anomaly_rate": round(anomalies / scored, 4),
             "devices": int(frame["host"].nunique()),
             "last_seen": _iso(frame["timestamp"].max()),
             "window_minutes": minutes,
